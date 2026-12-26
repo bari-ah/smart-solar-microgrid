@@ -12,6 +12,20 @@ def test_health_endpoint_returns_ok() -> None:
     assert response.json() == {"status": "ok"}
 
 
+def test_local_vite_origin_can_submit_simulation_requests() -> None:
+    response = client.options(
+        "/api/v1/simulation/step",
+        headers={
+            "Origin": "http://127.0.0.1:5173",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
+
+
 def test_simulation_step_charges_battery_from_surplus_solar() -> None:
     response = client.post(
         "/api/v1/simulation/step",
