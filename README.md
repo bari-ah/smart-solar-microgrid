@@ -6,7 +6,7 @@ A student-friendly project for exploring solar microgrid monitoring with simulat
 
 ## Current milestone
 
-The backend includes a FastAPI health endpoint and a pure Python simulation domain for solar generation, load demand, battery state, and load shedding. Local SQLite persistence and a dashboard are planned for later milestones; no real hardware or cloud services are required.
+The backend includes a FastAPI health endpoint and a pure Python simulation domain for solar generation, load demand, battery state, and load shedding. A small React dashboard submits inputs to the simulation API and displays its results. Local SQLite persistence remains planned; no real hardware or cloud services are required.
 
 The simulation is intentionally simplified: panel current scales linearly with irradiance, panel voltage is treated as constant, and battery charge/discharge is idealized. It demonstrates energy bookkeeping and load priority only; it is not a real-world electrical model.
 
@@ -50,6 +50,8 @@ Inputs outside their documented ranges, non-finite numbers, or non-positive batt
 
 ## Run locally
 
+### Start the backend
+
 ```bash
 cd backend
 python -m venv .venv
@@ -63,6 +65,26 @@ uvicorn solar_microgrid.main:app --reload
 ```
 
 The API is available at <http://127.0.0.1:8000>. Check its status at <http://127.0.0.1:8000/health>; interactive API documentation is at <http://127.0.0.1:8000/docs>.
+
+### Start the frontend
+
+In a second terminal, install the frontend dependencies and start the Vite development server:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open <http://127.0.0.1:5173>. The dashboard sends simulation requests to `http://127.0.0.1:8000` by default. To use another API base URL, copy `frontend/.env.example` to `frontend/.env.local`, set `VITE_API_URL` to the backend origin (for example, `VITE_API_URL=http://127.0.0.1:8000`), and restart Vite. The backend allows local Vite requests from `localhost:5173` and `127.0.0.1:5173`.
+
+### Example local workflow
+
+1. Start the backend and confirm `http://127.0.0.1:8000/health` returns `{"status":"ok"}`.
+2. Start the frontend in a separate terminal.
+3. Adjust the system inputs in the dashboard and run the simulation; the results and operating explanation come from the backend.
+
+The dashboard displays simulated model outputs, not real sensor measurements. It is not a real electrical-control system and must not be used for operational or safety-critical decisions.
 
 ## Run tests
 
@@ -87,4 +109,10 @@ backend/
   tests/
     test_main.py
     test_simulation.py
+frontend/
+  package.json
+  src/
+    App.tsx
+    main.tsx
+    styles.css
 ```

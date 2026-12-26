@@ -1,6 +1,7 @@
 from typing import Literal
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from solar_microgrid.simulation import (
@@ -13,6 +14,13 @@ app = FastAPI(
     title="Smart Solar Microgrid API",
     description="A student project API for simulated solar microgrid monitoring.",
     version="0.1.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["POST"],
+    allow_headers=["Content-Type"],
 )
 
 
