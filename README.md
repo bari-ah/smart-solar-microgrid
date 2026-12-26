@@ -10,6 +10,44 @@ The backend includes a FastAPI health endpoint and a pure Python simulation doma
 
 The simulation is intentionally simplified: panel current scales linearly with irradiance, panel voltage is treated as constant, and battery charge/discharge is idealized. It demonstrates energy bookkeeping and load priority only; it is not a real-world electrical model.
 
+## Simulation API
+
+`POST /api/v1/simulation/step` runs one deterministic simulation timestep. The request requires irradiance (0–1), panel voltage and full-irradiance current, critical and non-critical load, battery state of charge (0–100%), battery capacity, and timestep duration. The JSON response reports solar output, served and shed loads, battery energy changes and state of charge, an operating status, and an explanation.
+
+Example request:
+
+```json
+{
+  "irradiance": 1,
+  "panel_voltage": 24,
+  "panel_current_at_full_irradiance": 10,
+  "critical_load_w": 100,
+  "noncritical_load_w": 50,
+  "battery_soc_percent": 50,
+  "battery_capacity_wh": 1000,
+  "timestep_hours": 1
+}
+```
+
+Example response:
+
+```json
+{
+  "solar_power_w": 240,
+  "total_load_w": 150,
+  "served_critical_load_w": 100,
+  "served_noncritical_load_w": 50,
+  "shed_noncritical_load_w": 0,
+  "battery_charge_wh": 90,
+  "battery_discharge_wh": 0,
+  "battery_soc_percent": 59,
+  "operating_status": "solar_surplus",
+  "explanation": "Solar generation exceeds the requested load; surplus energy charges the battery when capacity is available."
+}
+```
+
+Inputs outside their documented ranges, non-finite numbers, or non-positive battery capacity or timestep duration return HTTP 422 with validation details. This is a simplified simulation, not a real electrical-control system.
+
 ## Run locally
 
 ```bash
