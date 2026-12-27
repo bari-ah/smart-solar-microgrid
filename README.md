@@ -48,6 +48,42 @@ Example response:
 
 Inputs outside their documented ranges, non-finite numbers, or non-positive battery capacity or timestep duration return HTTP 422 with validation details. This is a simplified simulation, not a real electrical-control system.
 
+`GET /api/v1/simulation/history` returns completed simulations newest first. Each history record contains a local sequential `id`, the original `input`, and the simulation `result`. The optional `limit` query parameter defaults to 20 and accepts values from 1 to 20.
+
+Example response:
+
+```json
+[
+  {
+    "id": 1,
+    "input": {
+      "irradiance": 1,
+      "panel_voltage": 24,
+      "panel_current_at_full_irradiance": 10,
+      "critical_load_w": 100,
+      "noncritical_load_w": 50,
+      "battery_soc_percent": 50,
+      "battery_capacity_wh": 1000,
+      "timestep_hours": 1
+    },
+    "result": {
+      "solar_power_w": 240,
+      "total_load_w": 150,
+      "served_critical_load_w": 100,
+      "served_noncritical_load_w": 50,
+      "shed_noncritical_load_w": 0,
+      "battery_charge_wh": 90,
+      "battery_discharge_wh": 0,
+      "battery_soc_percent": 59,
+      "operating_status": "solar_surplus",
+      "explanation": "Solar generation exceeds the requested load; surplus energy charges the battery when capacity is available."
+    }
+  }
+]
+```
+
+History is held in memory only, keeps at most the latest 20 successful simulations, and resets when the backend restarts. Invalid requests and simulations that fail before producing a result are not recorded.
+
 ## Run locally
 
 ### Start the backend
@@ -104,6 +140,7 @@ backend/
   src/
     solar_microgrid/
       __init__.py
+      history.py
       main.py
       simulation.py
   tests/

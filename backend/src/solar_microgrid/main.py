@@ -1,32 +1,15 @@
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from solar_microgrid.history import HISTORY_CAPACITY, SimulationHistory
 from solar_microgrid.simulation import (
     calculate_energy_balance,
     calculate_load_demand,
     calculate_solar_power,
 )
-
-app = FastAPI(
-    title="Smart Solar Microgrid API",
-    description="A student project API for simulated solar microgrid monitoring.",
-    version="0.1.0",
-)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
-    allow_methods=["POST"],
-    allow_headers=["Content-Type"],
-)
-
-
-@app.get("/health", tags=["health"])
-def health_check() -> dict[str, str]:
-    return {"status": "ok"}
 
 
 class SimulationStepRequest(BaseModel):
@@ -55,59 +38,118 @@ class SimulationStepResponse(BaseModel):
     explanation: str
 
 
-@app.post(
-    "/api/v1/simulation/step",
-    response_model=SimulationStepResponse,
-    tags=["simulation"],
-)
-def simulation_step(
-    request: SimulationStepRequest,
-) -> SimulationStepResponse:
-    solar_output = calculate_solar_power(
-        irradiance=request.irradiance,
-        panel_voltage_v=request.panel_voltage,
-        panel_current_at_full_irradiance_a=request.panel_current_at_full_irradiance,
-    )
-    load_demand = calculate_load_demand(
-        critical_load_w=request.critical_load_w,
-        non_critical_load_w=request.noncritical_load_w,
-    )
-    balance = calculate_energy_balance(
-        solar_power_w=solar_output.solar_power_w,
-        load_demand=load_demand,
-        battery_state_of_charge_percent=request.battery_soc_percent,
-        battery_capacity_wh=request.battery_capacity_wh,
-        duration_hours=request.timestep_hours,
+class SimulationHistoryRecord(BaseModel):
+    id: int
+    input: SimulationStepRequest
+    result: SimulationStepResponse
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Smart Solar Microgrid API",
+        description="A student project API for simulated solar microgrid monitoring.",
+        version="0.1.0",
     )
 
-    if balance.non_critical_load_shed_wh > 0 or balance.critical_load_shed_wh > 0:
-        operating_status: Literal[
-            "load_shedding", "battery_discharge", "solar_surplus", "balanced"
-        ] = "load_shedding"
-        explanation = "Available energy is insufficient to serve all requested loads."
-    elif balance.battery_discharge_wh > 0:
-        operating_status = "battery_discharge"
-        explanation = "The battery discharges to help meet the requested load."
-    elif balance.solar_energy_wh > balance.requested_load_energy_wh:
-        operating_status = "solar_surplus"
-        explanation = (
-            "Solar generation exceeds the requested load; surplus energy charges "
-            "the battery when capacity is available."
+    app.state.simulation_history = SimulationHistory()
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+
+    @app.get("/health", tags=["health"])
+    def health_check() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post(
+        "/api/v1/simulation/step",
+        response_model=SimulationStepResponse,
+        tags=["simulation"],
+    )
+    def simulation_step(
+        step_request: SimulationStepRequest,
+        request: Request,
+    ) -> SimulationStepResponse:
+        solar_output = calculate_solar_power(
+            irradiance=step_request.irradiance,
+            panel_voltage_v=step_request.panel_voltage,
+            panel_current_at_full_irradiance_a=(
+                step_request.panel_current_at_full_irradiance
+            ),
         )
-    else:
-        operating_status = "balanced"
-        explanation = "Solar generation and available energy meet the requested load."
+        load_demand = calculate_load_demand(
+            critical_load_w=step_request.critical_load_w,
+            non_critical_load_w=step_request.noncritical_load_w,
+        )
+        balance = calculate_energy_balance(
+            solar_power_w=solar_output.solar_power_w,
+            load_demand=load_demand,
+            battery_state_of_charge_percent=step_request.battery_soc_percent,
+            battery_capacity_wh=step_request.battery_capacity_wh,
+            duration_hours=step_request.timestep_hours,
+        )
 
-    timestep_hours = request.timestep_hours
-    return SimulationStepResponse(
-        solar_power_w=solar_output.solar_power_w,
-        total_load_w=load_demand.total_load_w,
-        served_critical_load_w=balance.critical_load_served_wh / timestep_hours,
-        served_noncritical_load_w=balance.non_critical_load_served_wh / timestep_hours,
-        shed_noncritical_load_w=balance.non_critical_load_shed_wh / timestep_hours,
-        battery_charge_wh=balance.battery_charge_wh,
-        battery_discharge_wh=balance.battery_discharge_wh,
-        battery_soc_percent=balance.battery_state_of_charge_after_percent,
-        operating_status=operating_status,
-        explanation=explanation,
+        if (
+            balance.non_critical_load_shed_wh > 0
+            or balance.critical_load_shed_wh > 0
+        ):
+            operating_status: Literal[
+                "load_shedding", "battery_discharge", "solar_surplus", "balanced"
+            ] = "load_shedding"
+            explanation = (
+                "Available energy is insufficient to serve all requested loads."
+            )
+        elif balance.battery_discharge_wh > 0:
+            operating_status = "battery_discharge"
+            explanation = "The battery discharges to help meet the requested load."
+        elif balance.solar_energy_wh > balance.requested_load_energy_wh:
+            operating_status = "solar_surplus"
+            explanation = (
+                "Solar generation exceeds the requested load; surplus energy charges "
+                "the battery when capacity is available."
+            )
+        else:
+            operating_status = "balanced"
+            explanation = (
+                "Solar generation and available energy meet the requested load."
+            )
+
+        timestep_hours = step_request.timestep_hours
+        result = SimulationStepResponse(
+            solar_power_w=solar_output.solar_power_w,
+            total_load_w=load_demand.total_load_w,
+            served_critical_load_w=(
+                balance.critical_load_served_wh / timestep_hours
+            ),
+            served_noncritical_load_w=(
+                balance.non_critical_load_served_wh / timestep_hours
+            ),
+            shed_noncritical_load_w=(
+                balance.non_critical_load_shed_wh / timestep_hours
+            ),
+            battery_charge_wh=balance.battery_charge_wh,
+            battery_discharge_wh=balance.battery_discharge_wh,
+            battery_soc_percent=balance.battery_state_of_charge_after_percent,
+            operating_status=operating_status,
+            explanation=explanation,
+        )
+        request.app.state.simulation_history.add(step_request, result)
+        return result
+
+    @app.get(
+        "/api/v1/simulation/history",
+        response_model=list[SimulationHistoryRecord],
+        tags=["simulation"],
     )
+    def simulation_history(
+        request: Request,
+        limit: int = Query(default=HISTORY_CAPACITY, ge=1, le=HISTORY_CAPACITY),
+    ) -> list[SimulationHistoryRecord]:
+        return request.app.state.simulation_history.latest(limit=limit)
+
+    return app
+
+
+app = create_app()
