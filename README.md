@@ -131,6 +131,10 @@ python -m pytest
 python -m compileall -q src tests
 ```
 
+## Continuous integration
+
+GitHub Actions runs separate backend and frontend checks on pushes to `main` and pull requests targeting `main`. The backend job uses Python 3.12 to install development requirements, compile the source and tests, run pytest, and check dependencies with `pip check`. The frontend job uses Node.js 22 with `npm ci`, runs lint if a lint script is configured, checks TypeScript, and builds the Vite app. These checks do not start the backend for the frontend build and require no API keys, secrets, or external services.
+
 ## Project layout
 
 ```text
