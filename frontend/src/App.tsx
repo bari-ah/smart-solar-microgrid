@@ -1,34 +1,11 @@
-import { useState, type FormEvent } from "react";
-
-interface SimulationRequest {
-  irradiance: number;
-  panel_voltage: number;
-  panel_current_at_full_irradiance: number;
-  critical_load_w: number;
-  noncritical_load_w: number;
-  battery_soc_percent: number;
-  battery_capacity_wh: number;
-  timestep_hours: number;
-}
-
-type OperatingStatus =
-  | "load_shedding"
-  | "battery_discharge"
-  | "solar_surplus"
-  | "balanced";
-
-interface SimulationResult {
-  solar_power_w: number;
-  total_load_w: number;
-  served_critical_load_w: number;
-  served_noncritical_load_w: number;
-  shed_noncritical_load_w: number;
-  battery_charge_wh: number;
-  battery_discharge_wh: number;
-  battery_soc_percent: number;
-  operating_status: OperatingStatus;
-  explanation: string;
-}
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type {
+  OperatingStatus,
+  SimulationHistoryRecord,
+  SimulationRequest,
+  SimulationResult,
+} from "./types";
+import TrendChart from "./TrendChart";
 
 type RequestField = keyof SimulationRequest;
 
@@ -187,6 +164,42 @@ function isSimulationResult(value: unknown): value is SimulationResult {
   );
 }
 
+function isSimulationRequest(value: unknown): value is SimulationRequest {
+  if (typeof value !== "object" || value === null) return false;
+  const request = value as Record<string, unknown>;
+  const numericFields: (keyof SimulationRequest)[] = [
+    "irradiance",
+    "panel_voltage",
+    "panel_current_at_full_irradiance",
+    "critical_load_w",
+    "noncritical_load_w",
+    "battery_soc_percent",
+    "battery_capacity_wh",
+    "timestep_hours",
+  ];
+
+  return numericFields.every(
+    (field) => typeof request[field] === "number" && Number.isFinite(request[field]),
+  );
+}
+
+function isSimulationHistory(
+  value: unknown,
+): value is SimulationHistoryRecord[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (record) =>
+        typeof record === "object" &&
+        record !== null &&
+        Number.isSafeInteger((record as Record<string, unknown>).id) &&
+        ((record as Record<string, unknown>).id as number) > 0 &&
+        isSimulationRequest((record as Record<string, unknown>).input) &&
+        isSimulationResult((record as Record<string, unknown>).result),
+    )
+  );
+}
+
 function getApiErrorMessage(payload: unknown): string {
   if (typeof payload !== "object" || payload === null) {
     return "The API rejected the request.";
@@ -210,6 +223,39 @@ function getApiErrorMessage(payload: unknown): string {
   return "The API rejected the request.";
 }
 
+async function requestSimulationHistory(): Promise<SimulationHistoryRecord[]> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl}/api/v1/simulation/history`);
+  } catch {
+    throw new Error(
+      `Could not reach the API at ${apiBaseUrl}. Check that the backend is running and the API URL is correct.`,
+    );
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(
+      `The API returned an unreadable history response (HTTP ${response.status}).`,
+    );
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      `History API error (HTTP ${response.status}): ${getApiErrorMessage(payload)}`,
+    );
+  }
+  if (!isSimulationHistory(payload)) {
+    throw new Error(
+      "The API response did not match the expected simulation history.",
+    );
+  }
+
+  return payload;
+}
+
 function App() {
   const [form, setForm] = useState(initialForm);
   const [fieldErrors, setFieldErrors] = useState<
@@ -221,6 +267,29 @@ function App() {
     kind: "network" | "api";
     message: string;
   } | null>(null);
+  const [history, setHistory] = useState<SimulationHistoryRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
+  const refreshHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      setHistory(await requestSimulationHistory());
+    } catch (historyRequestError) {
+      setHistoryError(
+        historyRequestError instanceof Error
+          ? historyRequestError.message
+          : "Could not load simulation history.",
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshHistory();
+  }, [refreshHistory]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -279,6 +348,7 @@ function App() {
     }
 
     setResult(payload);
+    await refreshHistory();
     setLoading(false);
   }
 
@@ -465,6 +535,133 @@ function App() {
         </section>
       </div>
 
+      <section className="panel history-panel" aria-labelledby="history-title">
+        <div className="panel-heading">
+          <div>
+            <p className="section-index">03 <span>/ RECENT</span></p>
+            <h2 id="history-title">Recent simulations</h2>
+          </div>
+          <span className="history-count">{history.length} / 20 records</span>
+        </div>
+
+        {historyError && (
+          <div className="history-error" role="alert" aria-live="polite">
+            <span>{historyError}</span>
+            <button
+              type="button"
+              onClick={() => void refreshHistory()}
+              disabled={historyLoading}
+            >
+              {historyLoading ? "Retrying…" : "Retry"}
+            </button>
+          </div>
+        )}
+
+        {historyLoading && history.length === 0 && !historyError && (
+          <p className="history-state" aria-live="polite">
+            Loading recent simulations…
+          </p>
+        )}
+
+        {!historyLoading && !historyError && history.length === 0 && (
+          <p className="history-state">
+            No simulations yet. Run a simulation to see it appear here.
+          </p>
+        )}
+
+        {historyLoading && history.length > 0 && (
+          <p className="history-refreshing" aria-live="polite">
+            Refreshing history…
+          </p>
+        )}
+
+        {history.length > 0 && (
+          <ol className="history-list">
+            {history.map((record) => (
+              <li className="history-record" key={record.id}>
+                <div className="history-record-heading">
+                  <span className="history-record-id">
+                    Simulation <strong>#{record.id}</strong>
+                  </span>
+                  <span
+                    className={`status-badge status-${record.result.operating_status}`}
+                  >
+                    <span className="status-dot" />
+                    {statusLabels[record.result.operating_status]}
+                  </span>
+                </div>
+                <div className="history-metrics">
+                  <HistoryMetric
+                    label="Solar power"
+                    value={record.result.solar_power_w}
+                    unit="W"
+                  />
+                  <HistoryMetric
+                    label="Total load"
+                    value={record.result.total_load_w}
+                    unit="W"
+                  />
+                  <HistoryMetric
+                    label="Battery charge"
+                    value={record.result.battery_soc_percent}
+                    unit="%"
+                  />
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </section>
+
+      <section className="panel trends-panel" aria-labelledby="trends-title">
+        <div className="panel-heading">
+          <div>
+            <p className="section-index">04 <span>/ TREND VISUALIZATION</span></p>
+            <h2 id="trends-title">Recent simulation trends</h2>
+          </div>
+          <span className="history-count">Oldest → newest</span>
+        </div>
+
+        <p className="trends-disclaimer">
+          These charts show simulated model outputs from recent runs, not real
+          sensor measurements.
+        </p>
+
+        {history.length < 2 ? (
+          <p className="trends-empty" aria-live="polite">
+            {historyLoading
+              ? "Loading simulation history to build trends…"
+              : historyError
+                ? "Trends are unavailable until simulation history can be loaded."
+                : "Run at least two simulations to see recent trends."}
+          </p>
+        ) : (
+          <div className="trends-grid">
+            <TrendChart
+              title="Solar power"
+              unit="W"
+              color="#31815e"
+              records={history}
+              valueFor={(record) => record.result?.solar_power_w}
+            />
+            <TrendChart
+              title="Total load"
+              unit="W"
+              color="#5274a0"
+              records={history}
+              valueFor={(record) => record.result?.total_load_w}
+            />
+            <TrendChart
+              title="Battery state of charge"
+              unit="%"
+              color="#b37b32"
+              records={history}
+              valueFor={(record) => record.result?.battery_soc_percent}
+            />
+          </div>
+        )}
+      </section>
+
       <footer className="safety-note">
         <span className="safety-mark" aria-hidden="true">!</span>
         <p>
@@ -480,6 +677,25 @@ function App() {
         <span>LOCAL SIMULATION</span>
       </div>
     </main>
+  );
+}
+
+function HistoryMetric({
+  label,
+  value,
+  unit,
+}: {
+  label: string;
+  value: number;
+  unit: string;
+}) {
+  return (
+    <div className="history-metric">
+      <span>{label}</span>
+      <strong>
+        {numberFormatter.format(value)} <small>{unit}</small>
+      </strong>
+    </div>
   );
 }
 
